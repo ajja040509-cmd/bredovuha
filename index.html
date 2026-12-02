@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>БРЕДОВУХА</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:#14061f;color:#fff;font-family:system-ui,sans-serif;display:flex;justify-content:center;padding:16px}
+#app{width:100%;max-width:560px}
+h1{font-size:44px;margin:8px 0;text-align:center;background:linear-gradient(90deg,#ff3cac,#ffd23c,#38f9d7);-webkit-background-clip:text;background-clip:text;color:transparent;transform:rotate(-2deg)}
+.card{background:#24103a;border:3px solid #ff3cac;border-radius:18px;padding:16px;margin:12px 0;word-break:break-word}
+button{font:inherit;font-weight:800;background:#ffd23c;color:#14061f;border:0;border-radius:12px;padding:12px 18px;cursor:pointer;width:100%;margin-top:8px}
+button.alt{background:#38f9d7}button:disabled{opacity:.4}
+input,textarea{font:inherit;width:100%;padding:12px;border-radius:12px;border:2px solid #38f9d7;background:#14061f;color:#fff;margin-top:8px}
+.q{font-size:22px;font-weight:800;margin-top:10px}
+.mod{display:inline-block;background:#ff3cac;border-radius:8px;padding:2px 8px;font-size:14px;font-weight:800}
+.ans{cursor:pointer}.ans:hover{background:#3a1a5a}.sel{border-color:#38f9d7}
+.pl{display:flex;justify-content:space-between;padding:4px 0}.small{opacity:.7;font-size:14px}
+.code{font-size:48px;letter-spacing:8px;text-align:center;font-weight:900;color:#ffd23c}
+</style></head><body><div id="app"></div><div id="st" style="position:fixed;left:0;right:0;bottom:0;background:#ff3cac;color:#14061f;font-weight:800;padding:10px;text-align:center;display:none"></div>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>window.Peer||document.write('<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"><\/script>')</script>
+<script>
+const Q=[["Что лежит у тебя в носке?","Что лежит у тебя под кроватью?"],
+["Почему ты опоздал на свидание?","Почему ты опоздал на экзамен?"],
+["Чем ты кормишь свою тайную армию?","Чем ты кормишь своего хомяка?"],
+["Какая суперсила у твоей бабушки?","Какая суперсила у твоего соседа?"],
+["Что ты крикнул, зайдя в лифт?","Что ты крикнул, зайдя в церковь?"],
+["Что нашли в холодильнике в 3 ночи?","Что нашли в рюкзаке в 3 ночи?"],
+["Зачем ты звонил в МЧС?","Зачем ты звонил в пиццерию?"],
+["Что написано на твоей татуировке?","Что написано на твоём паспорте?"],
+["Как ты победил дракона?","Как ты победил в шахматах?"],
+["Какое твоё секретное хобби?","Какая твоя тайная мечта?"],
+["Что ты сказал инопланетянам?","Что ты сказал налоговой?"],
+["Почему тебя выгнали из зоопарка?","Почему тебя выгнали из школы?"]];
+const MODS={n:["Обычный режим","просто пиши бред"],c:["ТОЛЬКО КАПС","ответ станет КАПСОМ"],r:["Задом наперёд","ответ покажут перевёрнутым"],s:["Коротко","максимум 5 слов"]};
+let peer,conn,G,S=null,isHost=false;
+const $=i=>document.getElementById(i),app=$('app');
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const conns={};
+const st=m=>{const e=$('st');e.textContent=m;e.style.display=m?'block':'none'};
+const ICE={config:{iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'},{urls:'stun:global.stun.twilio.com:3478'}]}};
+const ERR={'network':'Нет связи с сервером PeerJS (интернет/блокировка?)','server-error':'Сервер PeerJS не отвечает, попробуй позже','socket-error':'Сервер PeerJS не отвечает, попробуй позже','socket-closed':'Связь с сервером оборвалась','peer-unavailable':'Комната с таким кодом не найдена','browser-incompatible':'Браузер не поддерживает WebRTC'};
+function need(){if(typeof Peer==='undefined'){st('Не загрузилась библиотека PeerJS. Отключи блокировщик/VPN и обнови страницу.');return false}st('Подключаюсь к серверу…');return true}
+/* ---------- HOST ---------- */
+function hostStart(name){
+ if(!need())return;
+ isHost=true;
+ const code=Array.from({length:4},()=>'ABCDEFGHJKLMNPQRSTUVWXYZ'[Math.random()*24|0]).join('');
+ G={code,phase:'lobby',players:[{id:'host',name,score:0,on:true}],round:0,total:5,answers:{},votes:{}};
+ peer=new Peer('bredovuha-'+code,ICE);
+ const tm=setTimeout(()=>st('Сервер PeerJS долго не отвечает… попробуй обновить страницу или другой интернет.'),12000);
+ peer.on('open',()=>{clearTimeout(tm);st('');push()});
+ peer.on('error',e=>{if(e.type==='unavailable-id'){peer.destroy();hostStart(name)}else{clearTimeout(tm);st(ERR[e.type]||('Ошибка: '+e.type))}});
+ peer.on('connection',c=>{
+  c.on('open',()=>{conns[c.peer]=c});
+  c.on('data',m=>onMsg(c.peer,m));
+  c.on('close',()=>drop(c.peer));
+ });
+}
+function pname(id){return (G.players.find(p=>p.id===id)||{}).name||'?'}
+function clean(t){
+ t=String(t||'').trim().slice(0,120)||'...';
+ if(G.mod==='c')t=t.toUpperCase();
+ if(G.mod==='s')t=t.split(/\s+/).slice(0,5).join(' ');
+ return t;
+}
+function disp(t){return G.mod==='r'?[...t].reverse().join(''):t}
+function onMsg(id,m){
+ if(m.t==='join'){
+  if(G.phase!=='lobby'||G.players.length>=8){conns[id]&&conns[id].send({t:'err',m:'Нельзя зайти: игра идёт или комната полна'});return}
+  G.players.push({id,name:String(m.name||'Игрок').slice(0,14),score:0,on:true});
+ }
+ else if(m.t==='ans'&&G.phase==='write'&&G.answers[id]==null)G.answers[id]=clean(m.text);
+ else if(m.t==='vote'&&G.phase==='vote'&&G.order[m.i]&&G.order[m.i]!==id)G.votes[id]=m.i;
+ else if(id==='host'||false){}
+ if(id==='host'){
+  if(m.t==='start'&&G.phase==='lobby'&&G.players.length>=3)startRound();
+  else if(m.t==='skip')advance(true);
+  else if(m.t==='next'&&G.phase==='result'){G.round>=G.total?(G.phase='end'):startRound()}
+  else if(m.t==='again'){G.players.forEach(p=>p.score=0);G.round=0;G.phase='lobby'}
+ }
+ advance(false);push();
+}
+function startRound(){
+ G.round++;G.q=Q[Math.random()*Q.length|0];
+ G.mod='ncrs'[Math.random()*4|0];
+ const ids=G.players.filter(p=>p.on).map(p=>p.id);
+ G.imp=ids[Math.random()*ids.length|0];
+ G.answers={};G.votes={};G.order=null;G.phase='write';
+}
+function advance(force){
+ const on=G.players.filter(p=>p.on).map(p=>p.id);
+ if(G.phase==='write'&&(force||on.every(i=>G.answers[i]!=null))){
+  G.players.forEach(p=>{if(G.answers[p.id]==null)G.answers[p.id]='...'});
+  G.order=G.players.map(p=>p.id).sort(()=>Math.random()-.5);G.phase='vote';
+ }else if(G.phase==='vote'&&(force||on.every(i=>G.votes[i]!=null)))toResult();
+}
+function toResult(){
+ const cnt={},d={};G.players.forEach(p=>{cnt[p.id]=0;d[p.id]=0});
+ Object.values(G.votes).forEach(i=>{const id=G.order[i];if(id)cnt[id]++});
+ const mx=Math.max(...Object.values(cnt));
+ G.caught=mx>0&&cnt[G.imp]===mx;
+ if(G.caught){for(const[v,i]of Object.entries(G.votes))if(G.order[i]===G.imp)d[v]+=2}else d[G.imp]+=3;
+ G.players.forEach(p=>p.score+=d[p.id]);
+ G.cnt=cnt;G.delta=d;G.phase='result';
+}
+function drop(id){
+ const p=G.players.find(x=>x.id===id);if(!p)return;
+ if(G.phase==='lobby')G.players=G.players.filter(x=>x.id!==id);else p.on=false;
+ advance(false);push();
+}
+function view(id){
+ const ph=G.phase,res=ph==='result',inGame=ph==='write'||ph==='vote';
+ const v={phase:ph,code:G.code,round:G.round,total:G.total,mod:G.mod,host:id==='host',
+  players:G.players.map(p=>({n:p.name,s:p.score,on:p.on,you:p.id===id,
+   done:ph==='write'?G.answers[p.id]!=null:G.votes[p.id]!=null,d:res?G.delta[p.id]:0}))};
+ if(inGame||res){
+  v.q=id===G.imp?G.q[1]:G.q[0];
+  v.voteI=G.votes[id];
+  if(ph==='vote'||res)v.list=G.order.map((pid,i)=>({i,t:disp(G.answers[pid]),mine:pid===id,
+   ...(res?{who:pname(pid),imp:pid===G.imp,v:G.cnt[pid]}:{})}));
+  v.answered=G.answers[id]!=null;
+ }
+ if(res)v.res={caught:G.caught,main:G.q[0],imp:G.q[1],impName:pname(G.imp)};
+ return v;
+}
+function push(){
+ G.players.forEach(p=>{if(p.id!=='host'&&conns[p.id]&&conns[p.id].open)conns[p.id].send({t:'s',v:view(p.id)})});
+ S=view('host');render();
+}
+/* ---------- CLIENT ---------- */
+function joinGame(name,c){
+ if(!need())return;
+ if(c.trim().length!==4){st('Введи 4 буквы кода');return}
+ peer=new Peer(ICE);
+ peer.on('open',()=>{
+  conn=peer.connect('bredovuha-'+c.toUpperCase().trim(),{reliable:true});
+  conn.on('open',()=>{st('');conn.send({t:'join',name})});
+  setTimeout(()=>{if(!S)st('Не получается зайти. Проверь код, и что хост ещё в игре.')},12000);
+  conn.on('data',m=>{if(m.t==='s'){S=m.v;render()}else if(m.t==='err'){alert(m.m);location.reload()}});
+  conn.on('close',()=>{alert('Хост отвалился');location.reload()});
+ });
+ peer.on('error',e=>st(ERR[e.type]||('Ошибка: '+e.type)));
+}
+function act(m){isHost?onMsg('host',m):conn&&conn.send(m)}
+/* ---------- UI ---------- */
+const nm=()=>($('nm').value.trim()||'Аноним').slice(0,14);
+function menu(){return `<h1>БРЕДОВУХА</h1><div class="card"><div class="q">Один из вас отвечает на другой вопрос. Найдите его по бреду.</div>
+<input id="nm" placeholder="Твой ник" maxlength="14">
+<button onclick="hostStart(nm())">Создать комнату</button></div>
+<div class="card"><input id="cd" placeholder="Код комнаты (4 буквы)" maxlength="4" style="text-transform:uppercase">
+<button class="alt" onclick="joinGame(nm(),$('cd').value)">Войти по коду</button></div>`}
+function sendAns(){act({t:'ans',text:$('ta').value})}
+function html(){
+ if(!S)return menu();
+ const s=S,H='<h1>БРЕДОВУХА</h1>',gm=s.phase==='write'||s.phase==='vote';
+ const pl='<div class="card">'+s.players.map(p=>`<div class="pl"><span>${p.you?'👉 ':''}${esc(p.n)}${p.on?'':' (вышел)'}${gm&&p.on?(p.done?' ✅':' ⏳'):''}${s.phase==='result'&&p.d?` <b style="color:#38f9d7">+${p.d}</b>`:''}</span><b>${p.s}</b></div>`).join('')+'</div>';
+ const skip=s.host&&gm?`<button class="alt" onclick="act({t:'skip'})">Не ждать остальных</button>`:'';
+ const head=`<div class="small">Раунд ${s.round}/${s.total}</div><span class="mod">${MODS[s.mod||'n'][0]}</span> <span class="small">${MODS[s.mod||'n'][1]}</span>`;
+ if(s.phase==='lobby')return H+`<div class="card"><div class="small">Код комнаты — кидай друзьям</div><div class="code">${s.code}</div></div>`+pl+
+  (s.host?`<button onclick="act({t:'start'})" ${s.players.length<3?'disabled':''}>Погнали (${s.players.length}/3+)</button>`:'<div class="small" style="text-align:center">Ждём хоста…</div>');
+ if(s.phase==='write')return H+`<div class="card">${head}<div class="q">${esc(s.q)}</div>`+
+  (s.answered?'<p>Ответ принят, ждём остальных…</p>':`<textarea id="ta" rows="3" placeholder="Пиши бред"></textarea><button onclick="sendAns()">Отправить</button>`)+'</div>'+pl+skip;
+ if(s.phase==='vote')return H+`<div class="card">${head}<div class="q">Кто отвечал на ДРУГОЙ вопрос?</div><div class="small">Твой вопрос был: ${esc(s.q)}</div></div>`+
+  s.list.map(l=>`<div class="card ${l.mine?'':'ans'} ${s.voteI===l.i?'sel':''}" ${l.mine?'':`onclick="act({t:'vote',i:${l.i}})"`}>${esc(l.t)}${l.mine?' <span class="small">(твой)</span>':''}</div>`).join('')+pl+skip;
+ if(s.phase==='result')return H+`<div class="card"><div class="q">🕵️ Самозванец: ${esc(s.res.impName)} — ${s.res.caught?'ПОЙМАН!':'СЛИЛСЯ С ТОЛПОЙ 😈'}</div>
+<p>Все отвечали на: <b>${esc(s.res.main)}</b><br>Самозванец получил: <b>${esc(s.res.imp)}</b></p></div>`+
+  s.list.map(l=>`<div class="card ${l.imp?'sel':''}">${esc(l.t)}<div class="small">${esc(l.who)}${l.imp?' 🕵️':''} · голосов: ${l.v}</div></div>`).join('')+pl+
+  (s.host?`<button onclick="act({t:'next'})">${s.round>=s.total?'Итоги':'Следующий раунд'}</button>`:'');
+ const sorted=[...s.players].sort((a,b)=>b.s-a.s);
+ return H+`<div class="card"><div class="q">🏆 Победил: ${esc(sorted[0].n)}</div></div><div class="card">`+sorted.map((p,i)=>`<div class="pl"><span>${i+1}. ${esc(p.n)}</span><b>${p.s}</b></div>`).join('')+'</div>'+
+  (s.host?`<button onclick="act({t:'again'})">Сыграть ещё</button>`:'');
+}
+function render(){
+ const t=$('ta'),tv=t?t.value:'';
+ app.innerHTML=html();
+ const n=$('ta');if(n&&tv){n.value=tv;n.focus()}
+}
+render();
+</script></body></html>
